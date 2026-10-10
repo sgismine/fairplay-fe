@@ -1,30 +1,49 @@
 import Icon from './Icon.jsx';
-import { useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { listApprovals } from '../api/approvals.js';
+import { listTasks } from '../api/tasks.js';
 import useResource from '../hooks/useResource.js';
 import { formatDate, memberName } from '../lib/domain.js';
 import TaskDetail from './TaskDetail.jsx';
 import { EmptyState, ResourceState } from './ui.jsx';
 
-export default function Approvals({ team, user, members }) {
-  const [status, setStatus] = useState('PENDING');
-  const [taskId, setTaskId] = useState(null);
+export default function Approvals({
+  team,
+  space,
+  user,
+  members,
+  taskId,
+  onOpenTask,
+  onTaskBack,
+}) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const status = ['PENDING', 'APPROVED', 'REJECTED'].includes(
+    searchParams.get('status'),
+  )
+    ? searchParams.get('status')
+    : 'PENDING';
+  const setStatus = (value) =>
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      if (value === 'PENDING') next.delete('status');
+      else next.set('status', value);
+      return next;
+    });
   const resource = useResource(
     () => listApprovals(team.id, status),
-    [team.id, status],
+    [team.id, status, taskId],
   );
+  const taskResource = useResource(() => listTasks(team.id), [team.id]);
   if (taskId != null)
     return (
       <TaskDetail
         key={taskId}
         taskId={taskId}
         team={team}
+        space={space}
         user={user}
         members={members}
-        onBack={() => {
-          setTaskId(null);
-          resource.reload();
-        }}
+        onBack={onTaskBack}
       />
     );
   return (
@@ -69,7 +88,11 @@ export default function Approvals({ team, user, members }) {
                       }[approval.status]
                     }
                   </span>
-                  <strong>작업 #{approval.taskId}</strong>
+                  <strong>
+                    {taskResource.data?.find(
+                      (task) => task.id === approval.taskId,
+                    )?.title || `작업 #${approval.taskId}`}
+                  </strong>
                   <small>
                     요청자 {memberName(members, approval.requesterId)} ·{' '}
                     {formatDate(approval.requestedAt)}
@@ -80,7 +103,7 @@ export default function Approvals({ team, user, members }) {
                 </span>
                 <button
                   className="primary-button"
-                  onClick={() => setTaskId(approval.taskId)}
+                  onClick={() => onOpenTask(approval.taskId)}
                 >
                   작업 검토
                 </button>
