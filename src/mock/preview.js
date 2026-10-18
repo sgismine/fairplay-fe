@@ -1,4 +1,5 @@
 import { reviewerCandidates } from '../lib/domain.js';
+import { searchPreviewDeliverables } from './deliverableSearch.js';
 import { previewAiReview, invalidateReview } from './aiReviews.js';
 import {
   previewUsers,
@@ -314,6 +315,16 @@ export async function previewRequest(
         return entry.tasks.map((task) =>
           previewTaskResponse(state, context, entry, task),
         );
+      if (
+        !body.startAt ||
+        !Number.isFinite(Date.parse(body.startAt)) ||
+        new Date(body.startAt) > new Date(body.dueAt)
+      )
+        throw new MockError(
+          'INVALID_REQUEST',
+          '시작일과 마감을 확인해 주세요.',
+          400,
+        );
       const task = {
         ...body,
         id: Math.max(0, ...entry.tasks.map((task) => task.id)) + 1,
@@ -330,14 +341,7 @@ export async function previewRequest(
       result = task;
     } else if (parts[3] === 'deliverables') {
       if (method === 'GET') {
-        const taskId = Number(url.searchParams.get('taskId'));
-        const size = Number(url.searchParams.get('size') || 20);
-        return entry.deliverables
-          .filter((item) => !taskId || item.taskId === taskId)
-          .slice(
-            Number(url.searchParams.get('page') || 0) * size,
-            (Number(url.searchParams.get('page') || 0) + 1) * size,
-          );
+        return searchPreviewDeliverables(entry.deliverables, url.searchParams);
       }
       let fields = { ...body, type: 'TEXT' };
       if (body instanceof FormData) {
@@ -522,6 +526,18 @@ export async function previewRequest(
           'VERSION_CONFLICT',
           '다른 사용자가 먼저 작업을 수정했습니다.',
           409,
+        );
+      const startAt = body.startAt ?? task.startAt;
+      const dueAt = body.dueAt ?? task.dueAt;
+      if (
+        (Object.hasOwn(body, 'startAt') &&
+          (!body.startAt || !Number.isFinite(Date.parse(body.startAt)))) ||
+        new Date(startAt) > new Date(dueAt)
+      )
+        throw new MockError(
+          'INVALID_REQUEST',
+          '시작일과 마감을 확인해 주세요.',
+          400,
         );
       if (
         (body.title != null && body.title !== task.title) ||

@@ -7,10 +7,10 @@ for (const width of [1440, 390]) {
     const header = page.getByLabel('현재 화면 정보');
     await expect(header.locator('strong')).toHaveText('2026 서비스 디자인 프로젝트');
     await expect(header).not.toContainText('삼위일체');
-    await expect(header).not.toContainText('작업 보드');
+    await expect(header).not.toContainText('작업');
     const breadcrumb = page.locator('.workspace-breadcrumb');
     await expect(breadcrumb.locator('button')).toHaveText('삼위일체');
-    await expect(breadcrumb.locator('[aria-current="page"]')).toHaveText('작업 보드');
+    await expect(breadcrumb.locator('[aria-current="page"]')).toHaveText('작업');
     await expect(breadcrumb).not.toContainText('2026 서비스 디자인 프로젝트');
     if (width > 720) await expect(header).toBeVisible();
     else await expect(header).toBeHidden();
@@ -55,15 +55,13 @@ for (const width of [1440, 1024, 390, 320]) {
     await page.goto('/preview/spaces/1/teams/1');
     await expect(page.getByRole('heading', { name: '지금 확인할 작업', exact: true })).toBeVisible();
     const buttons = await page.locator('.action-summary button').evaluateAll(elements => elements.map(button => {
-      const parts = [...button.children].map(el => {
-        const range = document.createRange();
-        range.selectNodeContents(el);
-        return range.getBoundingClientRect();
-      });
+      const title = button.querySelector('.home-action-title');
+      const parts = [...title.children].map(el => el.getBoundingClientRect());
+      const lineHeight = Math.max(...[...title.children].map(el => parseFloat(getComputedStyle(el).lineHeight)));
       return {
-        oneLine: parts.every(rect => rect.height <= parseFloat(getComputedStyle(button).lineHeight) + 1),
-        aligned: Math.abs(parts[0].top - parts[1].top) <= 1,
-        fits: button.scrollWidth <= button.clientWidth,
+        oneLine: title.getBoundingClientRect().height <= lineHeight + 1,
+        aligned: parts[1].left >= parts[0].right && Math.max(parts[0].top, parts[1].top) < Math.min(parts[0].bottom, parts[1].bottom),
+        fits: button.scrollWidth <= button.clientWidth && title.scrollWidth <= title.clientWidth,
       };
     }));
     expect(buttons).toHaveLength(2);
@@ -82,7 +80,7 @@ for (const width of [1440, 390]) {
     await page.goto('/preview/main');
     await expect(page.getByRole('heading', { name: '내 스페이스', exact: true })).toBeVisible();
     await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-    await expect(page.locator('body')).toHaveCSS('font-size', '16px');
+    await expect(page.locator('body')).toHaveCSS('font-size', '14px');
     await expect(page.getByRole('button', { name: 'Fairplay', exact: true })).toHaveCSS('font-weight', '400');
     const layout = await page.evaluate(() => ({
       heading: parseFloat(getComputedStyle(document.querySelector('h1')).fontSize),
@@ -108,13 +106,13 @@ for (const width of [1440, 390]) {
   test(`문서형 워크스페이스 ${width}px: 초록 강조·카드·구분선과 상태색`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 1000 });
     await page.goto('/preview/spaces/1/teams/1/tasks');
-    await expect(page.locator('.sidebar')).toHaveCSS('background-color', 'rgb(247, 247, 245)');
+    await expect(page.locator('.sidebar')).toHaveCSS('background-color', 'rgb(248, 249, 250)');
     await expect(page.locator('.nav-item.active').first()).toHaveCSS('background-color', 'rgb(234, 243, 238)');
     await expect(page.locator('.board-task-card').first()).toHaveCSS('border-radius', '6px');
     await expect(page.locator('.board-task-card').first()).toHaveCSS('box-shadow', 'none');
     await expect(page.locator('.task-board-page .primary-button').first()).toHaveCSS('background-color', 'rgb(36, 87, 71)');
-    await expect(page.locator('.task-state-in_progress .status-dot')).toHaveCSS('background-color', 'rgb(79, 135, 188)');
-    await expect(page.locator('.task-state-pending_approval .status-dot')).toHaveCSS('background-color', 'rgb(201, 157, 58)');
+    await expect(page.locator('.task-state-in_progress .status-dot')).toHaveCSS('background-color', 'rgb(41, 116, 215)');
+    await expect(page.locator('.task-state-pending_approval .status-dot')).toHaveCSS('background-color', 'rgb(167, 117, 23)');
     await expect(page.locator('.task-state-done .status-dot')).toHaveCSS('background-color', 'rgb(38, 146, 105)');
     if (width === 1440) await page.screenshot({ path: testInfo.outputPath('desktop-task-board.png') });
     expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
@@ -129,13 +127,14 @@ for (const width of [1440, 390]) {
 }
 
 for (const width of [1440, 768, 390, 320]) {
-  test(`새 레이아웃 ${width}px: 갤러리와 로그인 영역의 반응형 배치`, async ({ page }) => {
+  test(`새 레이아웃 ${width}px: 스페이스 목록과 로그인 영역의 반응형 배치`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/preview/main');
     await expect(page.locator('.topbar .logo-mark')).toHaveCSS('background-color', 'rgb(36, 87, 71)');
     await expect(page.locator('.space-list')).toBeVisible();
-    const columns = await page.locator('.space-list').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
-    expect(columns).toBe(width > 1100 ? 3 : width > 720 ? 2 : 1);
+    await expect(page.getByLabel('스페이스 이름 검색')).toBeVisible();
+    await expect(page.getByLabel('내 역할 필터')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
     await page.goto('/preview/login');
     const intro = await page.locator('.login-introduction').boundingBox();
     const actions = await page.locator('.login-actions').boundingBox();

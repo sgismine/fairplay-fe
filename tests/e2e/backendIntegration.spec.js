@@ -70,6 +70,7 @@ async function backend(
     status: 'IN_PROGRESS',
     version: 2,
     weight: 3,
+    startAt: '2030-11-01T09:00:00+09:00',
     dueAt: '2030-12-01T18:00:00+09:00',
     completionReviewerId: members[1].userId,
     assignees: [{ userId: members[0].userId, allocationPercent: 100 }],
@@ -366,6 +367,7 @@ async function backend(
 test('일반 팀 홈은 서버 본인 집계를 사용하고 null을 0%로 표시하지 않는다', async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
   const { requests } = await backend(page);
   await page.goto('/spaces/1/teams/1');
   await expect(
@@ -375,10 +377,41 @@ test('일반 팀 홈은 서버 본인 집계를 사용하고 null을 0%로 표�
     page.getByRole('button', { name: /내 마감 지연.*9건/ }),
   ).toBeVisible();
   await expect(page.getByText('계산할 작업 없음').first()).toBeVisible();
+  const actions = await page.getByRole('region', { name: '지금 확인할 작업' }).boundingBox();
+  const ownWork = await page.getByRole('region', { name: '본인 작업 현황' }).boundingBox();
+  expect(actions.y + actions.height).toBeLessThan(800);
+  expect(ownWork.y).toBeGreaterThanOrEqual(actions.y + actions.height);
+  const method = page.getByText('지표 계산 기준', { exact: true });
+  await expect(page.locator('.home-metric-help p')).toBeHidden();
+  await method.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.home-metric-help p')).toBeVisible();
   await expect(page.getByText('목업', { exact: true })).toHaveCount(0);
   expect(
     requests.some((request) => request.path.endsWith('/my-work-summary')),
   ).toBeTruthy();
+});
+test('팀 홈은 확인할 작업이 없음을 안내하고 계산할 작업 없음과 0%를 구분한다', async ({ page }) => {
+  await backend(page);
+  await page.route('**/api/teams/1/my-work-summary', route => route.fulfill({
+    json: {
+      teamId: 1, asOf: '2026-10-18T10:00:00Z',
+      teamTotalWeight: 3, teamDoneWeight: 0, myAssignedWeight: 0, myDoneWeight: 0,
+      teamProgressRate: 0, myAssignedShare: 0, myCompletedContributionRate: 0,
+      myTaskCompletionRate: null, myPendingApprovalCount: 0, myOverdueTaskCount: 0,
+    },
+  }));
+  await page.goto('/spaces/1/teams/1');
+  await expect(page.getByText('현재 마감 지연이나 승인 대기 중인 내 작업이 없습니다.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /내 마감 지연.*0건/ })).toBeEnabled();
+  await expect(page.getByRole('button', { name: /내 승인 대기.*0건/ })).toBeEnabled();
+  const ownWork = page.getByRole('region', { name: '본인 작업 현황' });
+  await expect(ownWork.getByText('0.00%', { exact: true })).toHaveCount(2);
+  await expect(ownWork.getByText('담당 작업 없음', { exact: true })).toBeVisible();
+  await expect(page.getByRole('progressbar', { name: '예상 작업량을 반영한 팀 진행률' })).toHaveAttribute('aria-valuenow', '0');
+  await page.getByRole('button', { name: /내 승인 대기/ }).click();
+  await expect(page).toHaveURL(/mine=1/);
+  await expect(page.getByLabel('작업 상태', { exact: true })).toHaveValue('PENDING_APPROVAL');
 });
 test('서버 조회 오류를 예시 현황으로 대체하지 않는다', async ({ page }) => {
   await backend(page);
@@ -1104,6 +1137,7 @@ test('관리자 수행 상세는 요약과 별도 현재 산출물 본문·파�
           title: '서버 담당 작업',
           status: 'DONE',
           weight: 3,
+          startAt: '2026-10-01T00:00:00Z',
           dueAt: '2026-10-14T10:00:00Z',
           allocationPercent: 60,
           contributionDescription: '서버에 저장한 수행 설명',
@@ -1247,4 +1281,315 @@ test('관리자 원문 회차 새로고침으로 마감된 회차를 조회한�
         request.path === '/api/evaluation-rounds/11/teams/1/responses',
     ),
   ).toBe(true);
+});
+
+test('관리자 목록 정렬은 지연 건수와 실제 진행률을 사용하며 작업 없는 팀을 0%로 취급하지 않는다', async ({
+  page,
+}) => {
+  const { requests } = await backend(page, { manager: true });
+  const teamOverview = {
+    leaderName: '승인자',
+    approvedMemberCount: 2,
+    hasMinimumMembers: true,
+    pendingApplications: 0,
+    totalTaskCount: 4,
+    todoTaskCount: 1,
+    inProgressTaskCount: 2,
+    pendingApprovalCount: 0,
+    doneTaskCount: 1,
+    completionRate: 25,
+    overdueTaskCount: 0,
+    staleTaskCount: 0,
+    deliverableCount: 1,
+    reportId: null,
+    reportStatus: null,
+  };
+  await page.route('**/api/spaces/1/manager-dashboard*', (route) =>
+    route.fulfill({
+      json: {
+        spaceId: 1,
+        spaceName: '실제 API 스페이스',
+        teamId: null,
+        asOf: '2026-10-14T10:00:00Z',
+        totalTeamCount: 3,
+        unassignedCount: 0,
+        pendingApplications: 0,
+        overdueTaskCount: 4,
+        staleTaskCount: 0,
+        pendingApprovalCount: 0,
+        teams: [
+          {
+            ...teamOverview,
+            teamId: 1,
+            teamName: '가 팀',
+            completionRate: 0,
+            doneTaskCount: 0,
+            overdueTaskCount: 1,
+          },
+          {
+            ...teamOverview,
+            teamId: 2,
+            teamName: '나 팀',
+            completionRate: 75,
+            doneTaskCount: 3,
+            overdueTaskCount: 3,
+          },
+          {
+            ...teamOverview,
+            teamId: 3,
+            teamName: '다 팀',
+            completionRate: null,
+            totalTaskCount: 0,
+            todoTaskCount: 0,
+            inProgressTaskCount: 0,
+            doneTaskCount: 0,
+          },
+        ],
+        missingPeerSubmissions: [
+          {
+            roundId: 11,
+            type: 'MID',
+            status: 'DRAFT',
+            requiredCount: 0,
+            submittedCount: 0,
+            missingCount: 0,
+          },
+          {
+            roundId: 12,
+            type: 'FINAL',
+            status: 'OPEN',
+            requiredCount: 6,
+            submittedCount: 2,
+            missingCount: 4,
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto('/spaces/1/dashboard');
+  const table = page.getByRole('table', {
+    name: '팀별 진행 현황',
+    exact: true,
+  });
+  const names = table.getByRole('rowheader');
+  await page.getByLabel('팀 정렬', { exact: true }).selectOption('overdue');
+  await expect(names).toHaveText([/나 팀/, /가 팀/, /다 팀/]);
+  await page.getByLabel('팀 정렬', { exact: true }).selectOption('progress');
+  await expect(names).toHaveText([/가 팀/, /나 팀/, /다 팀/]);
+  const emptyTeam = table.getByRole('row').filter({ hasText: '다 팀' });
+  await expect(emptyTeam.getByText('작업 없음', { exact: true })).toBeVisible();
+  await expect(emptyTeam.getByRole('progressbar')).toHaveCount(0);
+  await expect(
+    table.getByRole('progressbar', {
+      name: '가 팀 팀 전체 진행률',
+      exact: true,
+    }),
+  ).toHaveAttribute('aria-valuenow', '0');
+  const draft = page.getByRole('article', {
+    name: '중간 평가 제출 현황',
+    exact: true,
+  });
+  await expect(draft).toContainText('참여자 고정 전');
+  await expect(draft.getByRole('progressbar')).toHaveCount(0);
+  const openRound = page.getByRole('article', {
+    name: '최종 평가 제출 현황',
+    exact: true,
+  });
+  await expect(openRound).toContainText('미제출 4명');
+  expect(
+    Number(
+      await openRound.getByRole('progressbar').getAttribute('aria-valuenow'),
+    ),
+  ).toBeCloseTo(33.33, 2);
+  expect(requests.some((request) => request.path.endsWith('/responses'))).toBe(
+    false,
+  );
+});
+
+test('수행 상세는 대상 팀원의 중간·최종 수신 평균을 구분하고 개선 피드백을 조회하지 않는다', async ({
+  page,
+}) => {
+  const fixture = await backend(page, {
+    manager: true,
+    roundStatus: 'CLOSED',
+    reportReady: true,
+  });
+  const response = (targetId, evaluatorId, scores) => ({
+    targetId,
+    targetName: '평가 대상자',
+    evaluatorId,
+    evaluatorName: '평가자',
+    scores,
+    reason: '상세에 노출하지 않을 평가 사유',
+    submittedAt: '2026-10-15T10:00:00Z',
+  });
+  await page.route('**/api/evaluation-rounds/*/teams/1/responses', (route) => {
+    const isMid = route.request().url().includes('/11/');
+    return route.fulfill({
+      json: {
+        roundId: isMid ? 11 : 12,
+        type: isMid ? 'MID' : 'FINAL',
+        teamId: 1,
+        requiredCount: 3,
+        submittedCount: isMid ? 2 : 3,
+        missingCount: isMid ? 1 : 0,
+        responses: isMid
+          ? [
+              response(members[0].userId, members[1].userId, {
+                taskExecution: 4,
+                responsibility: 3,
+                collaboration: 2,
+                communication: 5,
+              }),
+              response(
+                members[0].userId,
+                '00000000-0000-4000-8000-000000000003',
+                {
+                  taskExecution: 5,
+                  responsibility: 4,
+                  collaboration: 3,
+                  communication: 4,
+                },
+              ),
+              response(members[1].userId, members[0].userId, {
+                taskExecution: 1,
+                responsibility: 1,
+                collaboration: 1,
+                communication: 1,
+              }),
+            ]
+          : [
+              response(members[0].userId, members[1].userId, {
+                taskExecution: 2,
+                responsibility: 3,
+                collaboration: 4,
+                communication: 5,
+              }),
+            ],
+      },
+    });
+  });
+  await page.goto(`/spaces/1/manager/teams/1/members/${members[0].userId}`);
+  const mid = page.getByRole('region', { name: '중간 평가 결과', exact: true });
+  const final = page.getByRole('region', {
+    name: '최종 평가 결과',
+    exact: true,
+  });
+  await expect(mid.getByRole('definition')).toHaveText([
+    '4.50 / 5',
+    '3.50 / 5',
+    '2.50 / 5',
+    '4.50 / 5',
+  ]);
+  await expect(final.getByRole('definition')).toHaveText([
+    '2.00 / 5',
+    '3.00 / 5',
+    '4.00 / 5',
+    '5.00 / 5',
+  ]);
+  await expect(mid).toContainText('수신 평가 2건');
+  await expect(mid).toContainText('팀 전체 미제출 1명');
+  await expect(
+    page.getByText('상세에 노출하지 않을 평가 사유', { exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole('heading', {
+      name: /개선 안내|중간 피드백|다음 작업에서 확인할 점/,
+    }),
+  ).toHaveCount(0);
+  expect(
+    fixture.requests.some((request) => request.path.endsWith('/mid-feedback')),
+  ).toBe(false);
+});
+
+for (const roundStatus of ['DRAFT', 'OPEN']) {
+  test(`수행 상세의 ${roundStatus} 회차는 점수를 조회하지 않고 미설정 최종 회차와 구분한다`, async ({
+    page,
+  }) => {
+    const fixture = await backend(page, { manager: true, roundStatus });
+    await page.goto(`/spaces/1/manager/teams/1/members/${members[0].userId}`);
+    await expect(
+      page.getByRole('region', { name: '중간 평가 결과', exact: true }),
+    ).toContainText('회차 마감 후 결과를 확인할 수 있습니다.');
+    await expect(
+      page.getByRole('region', { name: '최종 평가 결과', exact: true }),
+    ).toContainText('아직 평가 회차가 생성되지 않았습니다.');
+    expect(
+      fixture.requests.some((request) =>
+        /teams\/1\/responses$|mid-feedback$/.test(request.path),
+      ),
+    ).toBe(false);
+  });
+}
+
+test('수행 상세는 수신 평가 없음·마감 정리 대기·권한 오류를 점수 0으로 대체하지 않는다', async ({
+  page,
+}) => {
+  await backend(page, {
+    manager: true,
+    roundStatus: 'CLOSED',
+    reportReady: true,
+  });
+  let responseState = 'waiting';
+  await page.route('**/api/evaluation-rounds/11/teams/1/responses', (route) =>
+    responseState === 'waiting'
+      ? route.fulfill({ status: 409, json: { code: 'ROUND_NOT_CLOSED' } })
+      : responseState === 'forbidden'
+        ? route.fulfill({
+            status: 403,
+            json: {
+              code: 'FORBIDDEN',
+              message: '스페이스 관리자 권한이 없습니다.',
+            },
+          })
+        : route.fulfill({
+            json: {
+              roundId: 11,
+              type: 'MID',
+              teamId: 1,
+              requiredCount: 2,
+              submittedCount: 1,
+              missingCount: 1,
+              responses: [
+                {
+                  targetId: members[0].userId,
+                  scores: {
+                    taskExecution: 4,
+                    responsibility: 4,
+                    collaboration: 4,
+                    communication: 4,
+                  },
+                },
+              ],
+            },
+          }),
+  );
+  await page.goto(`/spaces/1/manager/teams/1/members/${members[0].userId}`);
+  const mid = page.getByRole('region', { name: '중간 평가 결과', exact: true });
+  const final = page.getByRole('region', {
+    name: '최종 평가 결과',
+    exact: true,
+  });
+  await expect(mid).toContainText('마감 정리가 아직 끝나지 않았습니다.');
+  await expect(final).toContainText('이 팀원에게 최종 제출된 평가가 없습니다.');
+  await expect(final.getByRole('definition')).toHaveCount(0);
+  responseState = 'ready';
+  await mid
+    .getByRole('button', { name: '평가 결과 다시 불러오기', exact: true })
+    .click();
+  await expect(mid.getByRole('definition')).toHaveText([
+    '4.00 / 5',
+    '4.00 / 5',
+    '4.00 / 5',
+    '4.00 / 5',
+  ]);
+  responseState = 'forbidden';
+  await page
+    .getByRole('button', { name: '수행 상세 새로고침', exact: true })
+    .click();
+  await expect(mid.getByRole('alert')).toContainText(
+    '스페이스 관리자 권한이 없습니다.',
+  );
+  await expect(mid.getByRole('definition')).toHaveCount(0);
+  await expect(final).toContainText('이 팀원에게 최종 제출된 평가가 없습니다.');
 });

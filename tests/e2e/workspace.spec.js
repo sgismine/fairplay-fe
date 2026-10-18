@@ -47,6 +47,7 @@ async function workspace(
     title: '회원 탈퇴 구현',
     description: '탈퇴 정책에 따라 기능 구현',
     weight: 3,
+    startAt: '2030-11-01T09:00:00+09:00',
     dueAt: '2030-12-01T18:00:00+09:00',
     status: 'IN_PROGRESS',
     version: 0,
@@ -421,7 +422,7 @@ for (const [label, weight] of [
 ])
   test(`예상 작업량 ${label} 선택은 숫자 가중치 ${weight}로 저장된다`, async ({ page }) => {
     const { requests } = await workspace(page);
-    await page.getByRole('button', { name: '작업 보드', exact: true }).click();
+    await page.getByRole('button', { name: '작업', exact: true }).click();
     await page.getByRole('button', { name: '새 작업 만들기', exact: true }).click();
     const dialog = page.getByRole('dialog');
     const workload = dialog.getByLabel('예상 작업량', { exact: true });
@@ -436,7 +437,7 @@ for (const [label, weight] of [
     await workload.selectOption({ label });
     await dialog.getByLabel('작업 제목').fill('예상 작업량 확인');
     await dialog.getByLabel('작업 설명', { exact: true }).fill('팀과 합의한 작업 범위입니다.');
-    await fillDateTime(dialog, '마감 (한국 시간)', '2030-12-01T18:00');
+    await fillDateTime(dialog, '마감', '2030-12-01T18:00');
     await dialog.getByLabel('담당자 · 팀원').check();
     await dialog.getByLabel('완료 승인자', { exact: true }).selectOption('leader');
     await dialog.getByRole('button', { name: '저장', exact: true }).click();
@@ -444,7 +445,7 @@ for (const [label, weight] of [
     const request = requests.find(({ method, path }) =>
       method === 'POST' && path === '/api/teams/1/tasks');
     expect(JSON.parse(request.body).weight).toBe(weight);
-    await expect(page.getByText(`예상 작업량: ${label}`, { exact: false })).toBeVisible();
+    await expect(page.getByLabel('작업 기본 정보').getByText(label, { exact: true })).toBeVisible();
     await page.getByRole('button', { name: '작업 수정', exact: true }).click();
     await expect(dialog.getByLabel('예상 작업량', { exact: true })).toHaveValue(String(weight));
     const changedLabel = weight === 8 ? '1시간 미만의 작업' : '12시간 이상의 작업';
@@ -455,14 +456,14 @@ for (const [label, weight] of [
       method === 'PATCH' && path === '/api/tasks/10');
     expect(JSON.parse(update.body)).toMatchObject({ weight: weight === 8 ? 1 : 8, expectedVersion: 0 });
     await page.reload();
-    await expect(page.getByText(`예상 작업량: ${changedLabel}`, { exact: false })).toBeVisible();
+    await expect(page.getByLabel('작업 기본 정보').getByText(changedLabel, { exact: true })).toBeVisible();
   });
 
 test('담당자가 작업을 생성하고 버전으로 완료 요청하면 수정이 잠긴다', async ({
   page,
 }) => {
   const { requests, addLinkedDeliverable } = await workspace(page);
-  await page.getByRole('button', { name: '작업 보드', exact: true }).click();
+  await page.getByRole('button', { name: '작업', exact: true }).click();
   await page
     .getByRole('button', { name: '새 작업 만들기', exact: true })
     .click();
@@ -471,7 +472,7 @@ test('담당자가 작업을 생성하고 버전으로 완료 요청하면 수�
   await dialog
     .getByLabel('작업 설명', { exact: true })
     .fill('완료 조건과 담당 범위를 정의합니다.');
-  await fillDateTime(dialog, '마감 (한국 시간)', '2030-12-01T18:00');
+  await fillDateTime(dialog, '마감', '2030-12-01T18:00');
   await dialog.getByLabel('담당자 · 팀원').check();
   await dialog
     .getByLabel('완료 승인자', { exact: true })
@@ -515,10 +516,11 @@ test('지정 승인자가 사유를 입력해 반려하면 이력과 작업 수�
   state.setPending();
   await page.getByRole('button', { name: '승인 검토', exact: true }).click();
   await page.getByRole('button', { name: '작업 검토', exact: true }).click();
+  await page.getByRole('button', { name: '반려', exact: true }).click();
   await page
     .getByLabel('반려 사유')
     .fill('탈퇴 후 게시글 처리 테스트를 보완해 주세요.');
-  await page.getByRole('button', { name: '반려', exact: true }).click();
+  await page.getByRole('button', { name: '반려 확정', exact: true }).click();
   await page.getByText('완료 요청 이력 · 1건', { exact: true }).click();
   await expect(
     page.getByText('반려 사유: 탈퇴 후 게시글 처리 테스트를 보완해 주세요.'),
@@ -530,7 +532,7 @@ test('지정 승인자가 사유를 입력해 반려하면 이력과 작업 수�
 
 test('팀원이 1명이면 작업 생성 버튼이 비활성화된다', async ({ page }) => {
   await workspace(page, { userId: 'leader', memberCount: 1 });
-  await page.getByRole('button', { name: '작업 보드', exact: true }).click();
+  await page.getByRole('button', { name: '작업', exact: true }).click();
   await expect(
     page.getByRole('button', { name: '새 작업 만들기', exact: true }),
   ).toBeDisabled();
@@ -566,7 +568,7 @@ test('스페이스 관리자는 타 팀 자료만 조회하고 팀 작업 API를
     userId: 'manager',
   });
   await expect(
-    page.getByRole('button', { name: '작업 보드', exact: true }),
+    page.getByRole('button', { name: '작업', exact: true }),
   ).toHaveCount(0);
   await page.getByRole('button', { name: '산출물', exact: true }).click();
   await expect(page.getByText('등록된 산출물이 없습니다.')).toBeVisible();
@@ -582,7 +584,7 @@ test('버전 충돌에서 요청을 재전송하지 않고 입력 내용을 유�
   page,
 }) => {
   const state = await workspace(page);
-  await page.getByRole('button', { name: '작업 보드', exact: true }).click();
+  await page.getByRole('button', { name: '작업', exact: true }).click();
   await page
     .getByRole('button', { name: '회원 탈퇴 구현', exact: true })
     .click();
@@ -634,9 +636,12 @@ test('파일 산출물을 multipart로 업로드하고 인증을 유지해 다�
 });
 
 test('세션 만료 응답은 로그인 화면으로 돌아가 안내한다', async ({ page }) => {
-  const state = await workspace(page);
-  state.expire();
-  await page.getByRole('button', { name: '작업 보드', exact: true }).click();
+  await workspace(page);
+  await page.route('**/api/teams/1/tasks', (route) => route.fulfill({
+    status: 401,
+    json: { code: 'UNAUTHORIZED', message: '로그인이 필요합니다.' },
+  }));
+  await page.getByRole('button', { name: '작업', exact: true }).click();
   await expect(
     page.getByRole('button', { name: 'Google로 계속하기' }),
   ).toBeVisible();
@@ -658,8 +663,8 @@ test('관리자는 스페이스 생성 후 팀 빌딩 기간을 지정하고 코
     .click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('스페이스 이름').fill('프로젝트 스페이스');
-  await fillDateTime(dialog, '프로젝트 시작 (한국 시간)', '2026-01-01T00:00');
-  await fillDateTime(dialog, '프로젝트 종료 (한국 시간)', '2030-12-31T23:00');
+  await fillDateTime(dialog, '프로젝트 시작', '2026-01-01T00:00');
+  await fillDateTime(dialog, '프로젝트 종료', '2030-12-31T23:00');
   await dialog.getByRole('button', { name: '만들기', exact: true }).click();
   await page
     .getByRole('button', { name: '스페이스 관리', exact: true })
@@ -703,7 +708,7 @@ test('좁은 화면에서도 작업 상세를 가로 넘침 없이 확인한다'
 }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await workspace(page);
-  await page.getByRole('button', { name: '작업 보드', exact: true }).click();
+  await page.getByRole('button', { name: '작업', exact: true }).click();
   await page
     .getByRole('button', { name: '회원 탈퇴 구현', exact: true })
     .click();
@@ -730,13 +735,13 @@ test('모바일·태블릿·데스크톱에서 팀 탐색과 작업 생성 폼�
   page,
 }) => {
   await workspace(page);
-  await page.getByRole('button', { name: '작업 보드', exact: true }).click();
+  await page.getByRole('button', { name: '작업', exact: true }).click();
   for (const width of [320, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(
       page
         .getByRole('navigation', { name: '팀 메뉴' })
-        .getByRole('button', { name: '작업 보드', exact: true }),
+        .getByRole('button', { name: '작업', exact: true }),
     ).toHaveAttribute('aria-current', 'page');
     expect(
       await page.evaluate(
@@ -750,7 +755,7 @@ test('모바일·태블릿·데스크톱에서 팀 탐색과 작업 생성 폼�
     if (width <= 600) {
       await dialog.getByLabel('작업 제목', { exact: true }).fill('반응형 입력 검증');
       await dialog.getByLabel('작업 설명', { exact: true }).fill('각 화면 폭에서 담당·승인 설정을 확인합니다.');
-      await fillDateTime(dialog, '마감 (한국 시간)', '2030-12-01T18:00');
+      await fillDateTime(dialog, '마감', '2030-12-01T18:00');
       await dialog.getByRole('button', { name: '다음: 담당·승인', exact: true }).click();
     }
     await expect(
@@ -858,7 +863,7 @@ test('팀원은 본인 동의만 변경하고 철회하면 요청 전체가 취�
       )
       .map(({ body }) => JSON.parse(body)),
   ).toEqual([{ agree: true }, { agree: false }]);
-  await page.getByRole('button', { name: '작업 보드', exact: true }).click();
+  await page.getByRole('button', { name: '작업', exact: true }).click();
   await expect(
     page.getByRole('button', { name: '새 작업 만들기', exact: true }),
   ).toBeEnabled();
@@ -1007,7 +1012,7 @@ test('탈퇴에 남은 의존성이 있으면 담당 작업과 자료 정리를 
     .click();
   await page.getByRole('button', { name: '담당 작업 확인' }).click();
   await expect(
-    page.getByRole('heading', { name: '작업 보드', exact: true }),
+    page.getByRole('heading', { name: '작업', exact: true }),
   ).toBeVisible();
   expect(
     requests.filter(({ path }) => path === '/api/teams/1/members/me'),
@@ -1066,7 +1071,7 @@ test('삭제 동의 중에는 작업·수행 설명·자료를 변경할 수 없
   page,
 }) => {
   await workspace(page, { initialDeletion: deletionRequest() });
-  await page.getByRole('button', { name: '작업 보드', exact: true }).click();
+  await page.getByRole('button', { name: '작업', exact: true }).click();
   await expect(
     page.getByRole('button', { name: '새 작업 만들기', exact: true }),
   ).toBeDisabled();
@@ -1136,7 +1141,7 @@ test('삭제 요청 없음 외의 404는 오류로 표시하고 작업 변경을
   await expect(
     page.getByRole('button', { name: '팀 삭제 요청 만들기', exact: true }),
   ).toHaveCount(0);
-  await page.getByRole('button', { name: '작업 보드', exact: true }).click();
+  await page.getByRole('button', { name: '작업', exact: true }).click();
   await expect(
     page.getByRole('button', { name: '새 작업 만들기', exact: true }),
   ).toBeDisabled();
@@ -1146,7 +1151,7 @@ test('다른 팀원의 삭제 요청을 확인하면 이미 열린 작업 수정
   page,
 }) => {
   const state = await workspace(page);
-  await page.getByRole('button', { name: '작업 보드', exact: true }).click();
+  await page.getByRole('button', { name: '작업', exact: true }).click();
   await page
     .getByRole('button', { name: '회원 탈퇴 구현', exact: true })
     .click();
@@ -1181,7 +1186,7 @@ test('다른 팀원의 삭제 요청을 확인하면 이미 열린 작업 수정
 const workspaceRoutes = [
   ['/spaces/1', '프로젝트 스페이스'],
   ['/spaces/1/teams/1', '삼위일체 팀'],
-  ['/spaces/1/teams/1/tasks', '작업 보드'],
+  ['/spaces/1/teams/1/tasks', '작업'],
   ['/spaces/1/teams/1/tasks/10', '회원 탈퇴 구현'],
   ['/spaces/1/teams/1/deliverables', '산출물 관리'],
   ['/spaces/1/teams/1/approvals', '승인 검토'],
@@ -1211,14 +1216,16 @@ test('팀 메뉴와 작업 상세는 브라우저 뒤로가기·앞으로가기�
 }) => {
   await workspace(page);
   await expect(page).toHaveURL(/\/spaces\/1\/teams\/1$/);
-  await page.getByRole('button', { name: '작업 보드', exact: true }).click();
+  await page.getByRole('button', { name: '작업', exact: true }).click();
   await page
     .getByRole('button', { name: '회원 탈퇴 구현', exact: true })
     .click();
-  await expect(page).toHaveURL(/\/tasks\/10$/);
+  await expect(page).toHaveURL((url) =>
+    url.pathname.endsWith('/tasks/10') && url.searchParams.get('view') === 'board',
+  );
   await page.goBack();
   await expect(
-    page.getByRole('heading', { name: '작업 보드', exact: true }),
+    page.getByRole('heading', { name: '작업', exact: true }),
   ).toBeVisible();
   await page.goBack();
   await expect(
@@ -1226,7 +1233,7 @@ test('팀 메뉴와 작업 상세는 브라우저 뒤로가기·앞으로가기�
   ).toBeVisible();
   await page.goForward();
   await expect(
-    page.getByRole('heading', { name: '작업 보드', exact: true }),
+    page.getByRole('heading', { name: '작업', exact: true }),
   ).toBeVisible();
   await page.goForward();
   await expect(
@@ -1234,11 +1241,11 @@ test('팀 메뉴와 작업 상세는 브라우저 뒤로가기·앞으로가기�
   ).toBeVisible();
 });
 
-test('작업 보드의 상태·내 작업 필터는 새로고침과 상세 복귀 후 유지된다', async ({
+test('작업의 상태·내 작업 필터는 새로고침과 상세 복귀 후 유지된다', async ({
   page,
 }) => {
   await workspace(page);
-  await page.getByRole('button', { name: '작업 보드', exact: true }).click();
+  await page.getByRole('button', { name: '작업', exact: true }).click();
   await page.getByLabel('작업 상태', { exact: true }).selectOption('IN_PROGRESS');
   await page.getByLabel('내 담당 작업만').check();
   await page.reload();
@@ -1259,9 +1266,9 @@ test('승인 상태 필터와 산출물 작업 범위·페이지는 주소에서
 }) => {
   await workspace(page);
   await page.goto('/spaces/1/teams/1/approvals?status=REJECTED');
-  await expect(page.getByRole('main').getByRole('combobox')).toHaveValue('REJECTED');
+  await expect(page.getByLabel('요청 상태')).toHaveValue('REJECTED');
   await page.reload();
-  await expect(page.getByRole('main').getByRole('combobox')).toHaveValue('REJECTED');
+  await expect(page.getByLabel('요청 상태')).toHaveValue('REJECTED');
   await page.goto('/spaces/1/teams/1/deliverables?taskId=10&page=2');
   await expect(page.getByLabel('작업별 조회')).toHaveValue('10');
   await expect(page.getByText('3 페이지', { exact: true })).toBeVisible();
@@ -1421,7 +1428,7 @@ test('참여 코드 발급 권한 오류를 표시하고 요청을 반복하지 
 
 test('다른 작업 정보를 저장해도 미저장 수행 설명을 보존한다', async ({ page }) => {
   const state = await workspace(page);
-  await page.getByRole('button', { name: '작업 보드', exact: true }).click();
+  await page.getByRole('button', { name: '작업', exact: true }).click();
   await page.getByRole('button', { name: '회원 탈퇴 구현', exact: true }).click();
   await page.getByLabel('내 수행 설명', { exact: true }).fill('아직 저장하지 않은 개인 수행 기록입니다.');
   await page.getByRole('button', { name: '작업 수정', exact: true }).click();
@@ -1526,4 +1533,101 @@ test('충돌의 최신 조회가 실패하면 입력을 보존하고 확인 없�
   await expect(dialog.getByText('최신 조회를 잠시 사용할 수 없습니다.', { exact: true })).toBeVisible();
   await expect(dialog.getByLabel('작업 제목', { exact: true })).toHaveValue('보존할 초안');
   await expect(dialog.getByRole('button', { name: '다시 저장', exact: true })).toBeDisabled();
+});
+
+
+for (const [view, label] of [['list', '목록'], ['calendar', '캘린더'], ['timeline', '타임라인']]) {
+  test(`실제 작업 목록 응답은 ${label} 보기에서도 상세로 연결된다`, async ({ page }) => {
+    await workspace(page);
+    await page.goto(`/spaces/1/teams/1/tasks?view=${view}&month=2030-12`);
+    await page.getByRole('button', { name: '회원 탈퇴 구현', exact: true }).click();
+    await expect(page.getByRole('heading', { name: '회원 탈퇴 구현', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '← 목록으로', exact: true }).click();
+    await expect(page.getByRole('button', { name: label, exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page).toHaveURL(new RegExp(`view=${view}.*month=2030-12`));
+  });
+}
+
+
+test('작업 시작일은 생성 시 필수이며 일정 검증 후 오프셋과 버전으로 생성·수정한다', async ({ page }) => {
+  const { requests } = await workspace(page);
+  await page.getByRole('button', { name: '작업', exact: true }).click();
+  await page.getByRole('button', { name: '새 작업 만들기', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('작업 제목', { exact: true }).fill('계획 일정 작업');
+  await dialog.getByLabel('작업 설명', { exact: true }).fill('예정된 기간에 수행할 작업입니다.');
+  await dialog.getByLabel('담당자 · 팀원').check();
+  await dialog.getByLabel('완료 승인자', { exact: true }).selectOption('leader');
+  await fillDateTime(dialog, '마감', '2030-12-01T18:00');
+  await dialog.getByLabel('시작일 날짜', { exact: true }).fill('');
+  await dialog.getByRole('button', { name: '저장', exact: true }).click();
+  await expect(dialog.getByLabel('시작일 날짜', { exact: true })).toBeFocused();
+  await fillDateTime(dialog, '시작일', '2030-12-02T18:00');
+  await dialog.getByRole('button', { name: '저장', exact: true }).click();
+  await expect(dialog.getByText('마감은 시작일과 같거나 이후여야 합니다.')).toBeVisible();
+  await expect(dialog.getByLabel('마감 날짜', { exact: true })).toBeFocused();
+  expect(requests.filter(({ method, path }) => method === 'POST' && path === '/api/teams/1/tasks')).toHaveLength(0);
+  await fillDateTime(dialog, '시작일', '2030-12-01T18:00');
+  await dialog.getByRole('button', { name: '저장', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const created = requests.find(({ method, path }) => method === 'POST' && path === '/api/teams/1/tasks');
+  expect(JSON.parse(created.body)).toMatchObject({ startAt: '2030-12-01T18:00:00+09:00', dueAt: '2030-12-01T18:00:00+09:00' });
+  await expect(page.getByLabel('작업 기본 정보').locator('div').filter({ has: page.getByText('시작일', { exact: true }) }).getByText('2030. 12. 01. 18:00', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '작업 수정', exact: true }).click();
+  await expect(dialog.getByLabel('시작일 날짜', { exact: true })).toHaveValue('2030-12-01');
+  await fillDateTime(dialog, '시작일', '2030-11-30T09:00');
+  await dialog.getByRole('button', { name: '저장', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const updated = requests.find(({ method, path }) => method === 'PATCH' && path.startsWith('/api/tasks/'));
+  expect(JSON.parse(updated.body)).toMatchObject({ startAt: '2030-11-30T09:00:00+09:00', expectedVersion: 0 });
+});
+
+test('저장된 시작일은 비울 수 없고 제목만 수정할 때 기존 시각 정밀도를 보존한다', async ({ page }) => {
+  const { requests, changeTask } = await workspace(page);
+  changeTask({ startAt: '2030-11-01T09:00:45+09:00' });
+  await page.goto('/spaces/1/teams/1/tasks/10');
+  await page.getByRole('button', { name: '작업 수정', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByLabel('시작일 시간', { exact: true })).toHaveValue('09:00');
+  await dialog.getByLabel('시작일 날짜', { exact: true }).fill('');
+  await dialog.getByRole('button', { name: '저장', exact: true }).click();
+  await expect(dialog.getByLabel('시작일 날짜', { exact: true })).toBeFocused();
+  expect(requests.filter(({ method, path }) => method === 'PATCH' && path === '/api/tasks/10')).toHaveLength(0);
+  await fillDateTime(dialog, '시작일', '2030-11-01T09:00');
+  await dialog.getByLabel('작업 제목', { exact: true }).fill('시각 정밀도 유지');
+  await dialog.getByRole('button', { name: '저장', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const update = requests.find(({ method, path }) => method === 'PATCH' && path === '/api/tasks/10');
+  expect(JSON.parse(update.body)).not.toHaveProperty('startAt');
+});
+
+
+test('적격 승인자 입력으로 이동하고 조회 복구가 변경 요청을 재전송하지 않는다', async ({ page }) => {
+  const { changeTask } = await workspace(page);
+  changeTask({ completionReviewerId: 'unavailable', completionBlockReason: 'REVIEWER_UNAVAILABLE' });
+  await page.route('**/api/tasks/10/ai-review', route => route.fulfill({ status: 404, json: { code: 'AI_REVIEW_NOT_FOUND', message: '아직 요청한 검토가 없습니다.' } }));
+  await page.goto('/spaces/1/teams/1/tasks/10');
+  await page.getByRole('button', { name: '승인자 선택', exact: true }).click();
+  const reviewer = page.getByLabel('승인자 변경', { exact: true });
+  await expect(reviewer).toBeFocused();
+  await reviewer.selectOption('leader');
+  let changes = 0;
+  await page.route('**/api/tasks/10', async route => {
+    if (route.request().method() !== 'PATCH') return route.fallback();
+    changes++;
+    return route.fulfill({ status: 409, json: { code: 'VERSION_CONFLICT', message: '승인자를 저장하지 못했습니다.' } });
+  });
+  await page.getByRole('button', { name: '승인자 저장', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('승인자를 저장하지 못했습니다.');
+  await page.getByRole('button', { name: '다시 불러오기', exact: true }).click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(changes).toBe(1);
+});
+
+test('현재 승인자를 다시 선택하면 중복 저장을 막는다', async ({ page }) => {
+  const { requests } = await workspace(page);
+  await page.goto('/spaces/1/teams/1/tasks/10');
+  await page.getByLabel('승인자 변경', { exact: true }).selectOption('leader');
+  await expect(page.getByRole('button', { name: '승인자 저장', exact: true })).toBeDisabled();
+  expect(requests.filter(({ method, path }) => method === 'PATCH' && path === '/api/tasks/10')).toHaveLength(0);
 });

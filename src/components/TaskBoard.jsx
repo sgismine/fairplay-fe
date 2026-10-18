@@ -1,8 +1,9 @@
 import Icon from './Icon.jsx';
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { createTask, listTasks } from '../api/tasks.js';
 import useResource from '../hooks/useResource.js';
+import useCurrentTime from '../hooks/useCurrentTime.js';
 import { useInteractions } from '../hooks/useInteractions.js';
 import {
   canModifyTeamWork,
@@ -13,8 +14,20 @@ import {
   statusLabels,
 } from '../lib/domain.js';
 import TaskForm from './TaskForm.jsx';
+import { isTaskExecutionOverdue } from '../lib/evaluation.js';
 import TaskDetail from './TaskDetail.jsx';
-import { EmptyState, ResourceState } from './ui.jsx';
+import TaskTable from './TaskTable.jsx';
+import { MonthNavigation, TaskCalendar, TaskTimeline } from './TaskSchedule.jsx';
+import {
+  currentTaskMonth,
+  isTaskMonth,
+  nearestTaskMonth,
+  taskDate,
+  timelineTaskPeriod,
+  timelineWindow,
+} from '../lib/taskSchedule.js';
+import { EmptyState, Modal, ResourceState } from './ui.jsx';
+import { readTaskViewPreferences, saveTaskViewPreferences } from '../lib/taskViewPreferences.js';
 
 export default function TaskBoard({
   team,
@@ -26,18 +39,57 @@ export default function TaskBoard({
   onTaskBack,
 }) {
   const { notify, clearChanges } = useInteractions();
+  const now = useCurrentTime();
   const resource = useResource(() => listTasks(team.id), [team.id, taskId]);
   const [searchParams, setSearchParams] = useSearchParams();
+  const filterControls = useRef({});
+  const filterToggle = useRef(null);
   const filter = Object.hasOwn(statusLabels, searchParams.get('status'))
     ? searchParams.get('status')
     : 'ALL';
   const onlyMine = searchParams.get('mine') === '1';
-  const onlyOverdue = searchParams.get('overdue') === '1';
-  const view = searchParams.get('view') === 'list' ? 'list' : 'board';
+  const onlyExecutionOverdue = searchParams.get('overdue') === 'work';
+  const onlyOverdue = onlyExecutionOverdue || searchParams.get('overdue') === '1';
+  const [preferences, setPreferences] = useState(readTaskViewPreferences);
+  const view = searchParams.has('view')
+    ? ['board', 'list', 'calendar', 'timeline'].includes(searchParams.get('view'))
+      ? searchParams.get('view')
+      : 'board'
+    : preferences.view;
+  const urlView = searchParams.get('view');
+  useEffect(() => {
+    if (urlView !== null || taskId != null) return;
+    setSearchParams((current) => {
+      if (current.has('view')) return current;
+      const next = new URLSearchParams(current);
+      next.set('view', view);
+      return next;
+    }, { replace: true });
+  }, [view, urlView, taskId, setSearchParams]);
+  const timelineLabelWidth = preferences.labelWidth;
+  const setTimelineLabelWidth = (labelWidth) =>
+    setPreferences((current) => ({ ...current, labelWidth }));
+  useEffect(() => {
+    saveTaskViewPreferences({ view, labelWidth: timelineLabelWidth });
+    if (preferences.view !== view)
+      setPreferences((current) => ({ ...current, view }));
+  }, [view, timelineLabelWidth, preferences.view]);
+  const month = isTaskMonth(searchParams.get('month'))
+    ? searchParams.get('month')
+    : currentTaskMonth();
   const query = searchParams.get('q') || '';
-  const sort = ['deadline', 'newest'].includes(searchParams.get('sort'))
+  const defaultSort = view === 'timeline' ? 'start' : 'deadline';
+  const sortLabels = {
+    deadline: '마감 빠른 순',
+    newest: '최근 생성 순',
+    start: '시작일 순',
+  };
+  const sort = ['deadline', 'newest', 'start'].includes(
+    searchParams.get('sort'),
+  )
     ? searchParams.get('sort')
-    : 'deadline';
+    : defaultSort;
+  const sortLabel = sortLabels[sort];
   const setListOption = (key, value, replace = false) =>
     setSearchParams(
       (current) => {
@@ -48,13 +100,15 @@ export default function TaskBoard({
       },
       { replace },
     );
-  const clearFilters = () =>
+  const clearFilters = () => {
+    filterControls.current.q?.focus();
     setSearchParams((current) => {
       const next = new URLSearchParams(current);
       for (const key of ['status', 'mine', 'q', 'overdue', 'sort'])
         next.delete(key);
       return next;
     });
+  };
   const setFilter = (status) =>
     setSearchParams((current) => {
       const next = new URLSearchParams(current);
@@ -76,8 +130,14 @@ export default function TaskBoard({
     onlyMine,
     onlyOverdue,
     Boolean(query.trim()),
-    sort === 'newest',
+    sort !== defaultSort,
   ].filter(Boolean).length;
+  const [expanded, setExpanded] = useState(false);
+  const expandButton = useRef(null);
+  useEffect(() => {
+    if (!expanded) return;
+    return () => requestAnimationFrame(() => expandButton.current?.focus());
+  }, [expanded]);
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -113,12 +173,12 @@ export default function TaskBoard({
     team.canCreateTask && members.length >= 2 && canModifyTeamWork(team);
   const hasFilters = appliedFilterCount > 0;
   const isOverdue = (task) =>
-    task.status !== 'DONE' && new Date(task.dueAt) < new Date();
+    task.status !== 'DONE' && Date.parse(task.dueAt) < now;
   const tasks = (resource.data || [])
     .filter(
       (task) =>
         (filter === 'ALL' || task.status === filter) &&
-        (!onlyOverdue || isOverdue(task)) &&
+        (!onlyOverdue || (onlyExecutionOverdue ? isTaskExecutionOverdue(task, now) : isOverdue(task))) &&
         (!onlyMine ||
           task.assignees.some((assignment) => assignment.userId === user.id)) &&
         task.title
@@ -129,15 +189,57 @@ export default function TaskBoard({
       sort === 'newest'
         ? (Date.parse(right.createdAt) || 0) -
             (Date.parse(left.createdAt) || 0) || right.id - left.id
-        : (Date.parse(left.dueAt) || Infinity) -
-            (Date.parse(right.dueAt) || Infinity) || right.id - left.id,
+        : sort === 'start'
+          ? Date.parse(left.startAt) - Date.parse(right.startAt) ||
+            Date.parse(left.dueAt) - Date.parse(right.dueAt) ||
+            left.id - right.id
+          : (Date.parse(left.dueAt) || Infinity) -
+              (Date.parse(right.dueAt) || Infinity) || right.id - left.id,
     );
-  return (
+  const isSchedule = view === 'calendar' || view === 'timeline';
+  const scheduleWindow = view === 'timeline' ? timelineWindow(month) : null;
+  const periodTaskCount = view === 'timeline'
+    ? tasks.filter((task) => timelineTaskPeriod(task, scheduleWindow, now)).length
+    : tasks.filter((task) =>
+        taskDate(task.startAt).slice(0, 7) <= month &&
+        taskDate(task.dueAt).slice(0, 7) >= month,
+      ).length;
+  const nearestMonth = nearestTaskMonth(tasks, `${month}-01`);
+  const hasSearchFilters = filter !== 'ALL' || onlyMine || onlyOverdue || Boolean(query.trim());
+  const activeFilters = [
+    ...(filter !== 'ALL' ? [{ key: 'status', label: `상태: ${statusLabels[filter]}` }] : []),
+    ...(onlyMine ? [{ key: 'mine', label: '내 담당' }] : []),
+    ...(onlyOverdue ? [{ key: 'overdue', label: onlyExecutionOverdue ? '수행 지연: 할 일·진행 중' : '마감 지남' }] : []),
+    ...(query.trim() ? [{ key: 'q', label: `검색: ${query.trim()}` }] : []),
+    ...(sort !== defaultSort ? [{ key: 'sort', label: `정렬: ${sortLabel}` }] : []),
+  ];
+  const content = (
     <section className="stack task-board-page">
-      <div className="page-heading">
-        <div>
-          <h1>작업 보드</h1>
-          <p>담당 작업을 수행하고 지정 승인자의 검토를 요청하세요.</p>
+      <div className="page-heading task-collection-heading">
+        <h1>작업</h1>
+        <div
+          className="view-switch task-view-navigation"
+          role="group"
+          aria-label="작업 보기 방식"
+        >
+          {[
+            ['board', '보드'],
+            ['list', '목록'],
+            ['calendar', '캘린더'],
+            ['timeline', '타임라인'],
+          ].map(([mode, label]) => (
+            <button
+              key={mode}
+              aria-pressed={view === mode}
+              className={view === mode ? 'active' : ''}
+              onClick={() => {
+                if (mode === 'board' || mode === 'list') setExpanded(false);
+                setListOption('view', mode);
+              }}
+            >
+              {label}
+            </button>
+          ))}
         </div>
         <button
           className="primary-button"
@@ -169,7 +271,7 @@ export default function TaskBoard({
                   (resource.data || []).filter(
                     (task) =>
                       (status === 'ALL' || task.status === status) &&
-                      (!onlyOverdue || isOverdue(task)) &&
+                      (!onlyOverdue || (onlyExecutionOverdue ? isTaskExecutionOverdue(task, now) : isOverdue(task))) &&
                       task.title
                         .toLocaleLowerCase()
                         .includes(query.trim().toLocaleLowerCase()) &&
@@ -189,10 +291,11 @@ export default function TaskBoard({
           승인된 팀원이 2명 이상이어야 작업을 생성할 수 있습니다.
         </p>
       )}
-      <div className="toolbar">
-        <label className="task-status-filter">
+      <div className="toolbar collection-controls">
+        <label className="task-status-filter" data-active={filter !== 'ALL'}>
           상태{' '}
           <select
+            ref={(node) => { filterControls.current.status = node; }}
             aria-label="작업 상태"
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
@@ -206,9 +309,10 @@ export default function TaskBoard({
           </select>
         </label>
         <label className="task-search-filter">
-          제목 검색
+          <span className="sr-only">제목 검색</span>
           <input
             type="search"
+            ref={(node) => { filterControls.current.q = node; }}
             aria-label="작업 제목 검색"
             placeholder="작업 제목 입력"
             value={query}
@@ -217,6 +321,7 @@ export default function TaskBoard({
           />
         </label>
         <button
+          ref={filterToggle}
           className="secondary-button mobile-filter-toggle"
           aria-expanded={filtersOpen}
           aria-controls={filterPanelId}
@@ -228,34 +333,20 @@ export default function TaskBoard({
           id={filterPanelId}
           className={`task-filter-fields ${filtersOpen ? 'is-open' : ''}`}
         >
-          <div className="view-switch" role="group" aria-label="작업 보기 방식">
-            <button
-              aria-pressed={view === 'board'}
-              className={view === 'board' ? 'active' : ''}
-              onClick={() => setListOption('view', '')}
-            >
-              보드
-            </button>
-            <button
-              aria-pressed={view === 'list'}
-              className={view === 'list' ? 'active' : ''}
-              onClick={() => setListOption('view', 'list')}
-            >
-              목록
-            </button>
-          </div>
-          <label>
+          <label data-active={sort !== defaultSort}>
             정렬
             <select
+              ref={(node) => { filterControls.current.sort = node; }}
               aria-label="작업 정렬"
               value={sort}
               onChange={(event) =>
                 setListOption(
                   'sort',
-                  event.target.value === 'deadline' ? '' : event.target.value,
+                  event.target.value === defaultSort ? '' : event.target.value,
                 )
               }
             >
+              <option value="start">시작일 순</option>
               <option value="deadline">마감 빠른 순</option>
               <option value="newest">최근 생성 순</option>
             </select>
@@ -263,6 +354,7 @@ export default function TaskBoard({
           <label>
             <input
               type="checkbox"
+              ref={(node) => { filterControls.current.mine = node; }}
               checked={onlyMine}
               onChange={(event) => setOnlyMine(event.target.checked)}
             />{' '}
@@ -271,6 +363,7 @@ export default function TaskBoard({
           <label>
             <input
               type="checkbox"
+              ref={(node) => { filterControls.current.overdue = node; }}
               checked={onlyOverdue}
               onChange={(event) =>
                 setListOption('overdue', event.target.checked ? '1' : '')
@@ -284,59 +377,103 @@ export default function TaskBoard({
           새로고침
         </button>
       </div>
-      <ResourceState resource={resource}>
-        <div className="list-summary">
+      {isSchedule && (
+        <div className="task-schedule-controls">
+          <MonthNavigation
+            month={month}
+            span={view === 'timeline' ? 3 : 1}
+            onMonthChange={(next) => setListOption('month', next)}
+            tasks={tasks}
+          />
+          <button
+            ref={expandButton}
+            className="secondary-button"
+            aria-pressed={expanded}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded ? '원래 크기로' : '일정 넓게 보기'}
+          </button>
+        </div>
+      )}
+      {!!activeFilters.length && (
+        <div className="task-active-filters collection-applied-filters" role="group" aria-label="적용 중인 검색·필터">
+          <span className="collection-filter-caption">적용 중</span>
+          {activeFilters.map(({ key, label }) => (
+            <button
+              key={key}
+              className="task-filter-chip collection-filter-chip"
+              aria-label={`${label} 해제`}
+              title={`${label} 해제`}
+              onClick={() => {
+                const control = filterControls.current[key];
+                (control?.getClientRects().length ? control : filterToggle.current)?.focus();
+                setListOption(key, '');
+              }}
+            >
+              <span>{label}</span>
+              <Icon name="close" />
+            </button>
+          ))}
+        </div>
+      )}
+      <ResourceState resource={resource} label="작업 목록">
+        <div className="list-summary" aria-live="polite">
           <span>
-            {tasks.length}개 작업 · 전체 {resource.data?.length || 0}개 ·{' '}
+            검색 결과 {tasks.length}개 · 전체 {resource.data?.length || 0}개
+            {isSchedule && ` · 현재 기간 ${periodTaskCount}개${view === 'timeline' ? ' (지연 포함)' : ''}`} ·{' '}
             {view === 'board' ? '상태별 ' : ''}
-            {sort === 'newest' ? '최근 생성 순' : '마감 빠른 순'}
+            {sortLabel}
           </span>
           {hasFilters && (
-            <button className="text-button" onClick={clearFilters}>
+            <button className="text-button collection-reset-button" title="검색·상태·담당·마감·정렬 조건을 초기화하고 보기와 조회 기간은 유지합니다." onClick={clearFilters}>
               검색·필터 초기화
             </button>
           )}
         </div>
-        {tasks.length && view === 'list' ? (
-          <ul className="task-list-view" aria-label="정렬된 작업 목록">
-            {tasks.map((task) => (
-              <li className="panel task-list-item" key={task.id}>
-                <div className="task-list-main">
-                  <span
-                    className={`status-badge task-state-${task.status.toLowerCase()}`}
-                  >
-                    {statusLabels[task.status]}
-                  </span>
-                  <button
-                    className="task-title-button"
-                    onClick={() => onOpenTask(task.id)}
-                  >
-                    <h3>{task.title}</h3>
-                  </button>
-                  <p className="task-list-assignees">
-                    담당{' '}
-                    {task.assignees
-                      .map(
-                        (assignment) =>
-                          `${memberName(members, assignment.userId)} ${assignment.allocationPercent}%`,
-                      )
-                      .join(' · ')}
-                  </p>
-                </div>
-                <div className="task-list-deadline">
-                  <span>마감 {formatDate(task.dueAt)}</span>
-                  {isOverdue(task) && (
-                    <span className="is-overdue">마감 지남</span>
-                  )}
-                </div>
-                <details className="task-list-more">
-                  <summary>승인·작업량</summary>
-                  <p>승인 {memberName(members, task.completionReviewerId)}</p>
-                  <p>{formatExpectedWorkload(task.weight)}</p>
-                </details>
-              </li>
-            ))}
-          </ul>
+        {isSchedule && periodTaskCount === 0 ? (
+          <EmptyState>
+            <p>{view === 'calendar'
+              ? '이 달에 예정된 작업이 없습니다.'
+              : '이 기간에 예정되거나 지연 중인 작업이 없습니다.'}</p>
+            <span>{tasks.length
+              ? `검색 결과 ${tasks.length}개의 작업은 다른 기간에 있습니다.`
+              : hasSearchFilters && resource.data?.length
+                ? '검색·필터 조건에 맞는 작업이 없습니다. 조건을 초기화해 다시 확인하세요.'
+                : '아직 등록된 작업이 없습니다. 새 작업을 만들어 시작하세요.'}</span>
+            <div className="heading-actions">
+              {nearestMonth && (
+                <button className="secondary-button" onClick={() => setListOption('month', nearestMonth)}>
+                  작업 있는 기간으로 이동
+                </button>
+              )}
+              {hasSearchFilters && !!resource.data?.length && (
+                <button className="secondary-button" onClick={clearFilters}>필터 초기화</button>
+              )}
+            </div>
+          </EmptyState>
+        ) : view === 'calendar' ? (
+          <TaskCalendar
+            now={now}
+            tasks={tasks}
+            month={month}
+            members={members}
+            onOpenTask={onOpenTask}
+          />
+        ) : view === 'timeline' ? (
+          <TaskTimeline
+            now={now}
+            sortLabel={sortLabel}
+            labelWidth={timelineLabelWidth}
+            onLabelWidthChange={setTimelineLabelWidth}
+            onlyOverdue={onlyOverdue}
+            onToggleOverdue={() => setListOption('overdue', onlyOverdue ? '' : '1')}
+            tasks={tasks}
+            month={month}
+            members={members}
+            onOpenTask={onOpenTask}
+          />
+        ) : tasks.length && view === 'list' ? (
+          <TaskTable now={now} tasks={tasks} members={members} onOpenTask={onOpenTask} />
         ) : tasks.length ? (
           <div className="task-columns">
             {Object.entries(statusLabels).map(
@@ -418,7 +555,7 @@ export default function TaskBoard({
                               <small>마감 {formatDate(task.dueAt)}</small>
                             </div>
                             {task.status !== 'DONE' &&
-                              new Date(task.dueAt) < new Date() && (
+                              Date.parse(task.dueAt) < now && (
                                 <span className="is-overdue">마감 지남</span>
                               )}
                           </article>
@@ -478,4 +615,9 @@ export default function TaskBoard({
       )}
     </section>
   );
+  return expanded ? (
+    <Modal title="작업 일정 넓게 보기" fullscreen onClose={() => setExpanded(false)}>
+      {content}
+    </Modal>
+  ) : content;
 }

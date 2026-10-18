@@ -12,6 +12,8 @@ async function openPreview(page, path, role = 'leader', scenario = 'active') {
 }
 
 async function fillEvaluation(page, member, score = 4) {
+  if (!(await page.getByLabel(`${member} 작업 수행 ${score}점`, { exact: true }).isVisible()))
+    await page.getByRole('group', { name: '평가할 팀원 선택', exact: true }).getByRole('button', { name: new RegExp(`^${member}`) }).click();
   for (const criterion of ['작업 수행', '책임감', '협업', '의사소통'])
     await page
       .getByLabel(`${member} ${criterion} ${score}점`, { exact: true })
@@ -33,6 +35,7 @@ test('저장 후 바꾼 평가는 제출을 막고 다시 저장한 최신 점�
   await expect(
     page.getByRole('button', { name: '최종 제출', exact: true }),
   ).toBeEnabled();
+  await page.getByRole('button', { name: '이지원 저장됨', exact: true }).click();
   await page.getByLabel('이지원 작업 수행 5점', { exact: true }).check();
   await expect(page.getByText('미저장 변경', { exact: true })).toBeVisible();
   await expect(
@@ -64,7 +67,7 @@ test('미저장 평가의 메뉴 이동과 브라우저 뒤로가기를 취소�
   await openPreview(page, '/spaces/1/teams/1');
   await page.getByRole('button', { name: '동료 평가', exact: true }).click();
   await page.getByLabel('이지원 작업 수행 5점', { exact: true }).check();
-  await page.getByRole('button', { name: '작업 보드', exact: true }).click();
+  await page.getByRole('button', { name: '작업', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('저장하지 않은 입력');
   await page.getByRole('button', { name: '계속 작성', exact: true }).click();
   await expect(
@@ -110,16 +113,16 @@ test('작업 입력창의 Escape와 취소는 미저장 내용을 확인하고 �
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
-test('모바일 대상 전환과 다른 대상 저장에도 미저장 점수를 보존한다', async ({
+for (const width of [1440, 390]) test(`평가 대상 전환 ${width}px: 다른 대상 저장에도 미저장 점수를 보존한다`, async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width, height: 844 });
   await openPreview(page, '/spaces/1/teams/1');
-  await expect(page.getByLabel('미리보기 역할')).toBeHidden();
-  await expect(
-    page.getByRole('navigation', { name: '팀 메뉴', exact: true }),
-  ).toBeHidden();
-  await page.getByText('더보기 ⌄', { exact: true }).click();
+  if (width < 721) {
+    await expect(page.getByLabel('미리보기 역할')).toBeHidden();
+    await expect(page.getByRole('navigation', { name: '팀 메뉴', exact: true })).toBeHidden();
+    await page.getByText('더보기 ⌄', { exact: true }).click();
+  }
   await page.getByRole('button', { name: '동료 평가', exact: true }).click();
   await fillEvaluation(page, '이지원');
   await page
@@ -172,7 +175,7 @@ for (const height of [844, 500])
     await dialog
       .getByLabel('작업 설명', { exact: true })
       .fill('키보드가 열린 높이에서도 다음 행동을 확인합니다.');
-    await fillDateTime(dialog, '마감 (한국 시간)', '2030-12-01T18:00');
+    await fillDateTime(dialog, '마감', '2030-12-01T18:00');
     await next.click();
     await dialog.getByLabel('완료 승인자', { exact: true }).focus();
     await dialog
@@ -200,10 +203,13 @@ test('세 담당자 균등 배분과 필수 승인자 선택으로 작업을 생
   await dialog
     .getByLabel('작업 설명', { exact: true })
     .fill('모든 담당자의 역할과 결과를 함께 확인합니다.');
-  await fillDateTime(dialog, '마감 (한국 시간)', '2030-12-01T18:00');
+  await fillDateTime(dialog, '마감', '2030-12-01T18:00');
   for (const member of ['김하늘 · 리더', '이지원 · 팀원', '박서연 · 부리더'])
     await dialog.getByLabel(member, { exact: true }).check();
   await dialog.getByRole('button', { name: '균등 배분', exact: true }).click();
+  await expect(dialog.getByText('담당 3명', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('합계 100%', { exact: true })).toBeVisible();
+  await expect(dialog.getByText(/전원 담당 작업은 리더·부리더를 승인자로 선택/)).toBeVisible();
   await expect(dialog.getByLabel('김하늘 배분율')).toHaveValue('34');
   await expect(dialog.getByLabel('이지원 배분율')).toHaveValue('33');
   await expect(dialog.getByLabel('박서연 배분율')).toHaveValue('33');
@@ -258,7 +264,7 @@ test('데스크톱 팀 메뉴는 왼쪽에 묶이고 메뉴 이동과 새로고�
     exact: true,
   });
   await expect(teamMenus.getByRole('button')).toHaveCount(9);
-  await expect(teamMenus.getByText('작업', { exact: true })).toBeVisible();
+  await expect(teamMenus.getByRole('paragraph').filter({ hasText: /^작업$/ })).toBeVisible();
   await expect(teamMenus.getByText('평가', { exact: true })).toBeVisible();
   await expect(teamMenus.getByText('팀 관리', { exact: true })).toBeVisible();
   await expect(page.locator('.tab-bar')).toHaveCount(0);
@@ -284,8 +290,8 @@ test('스페이스 선택은 현재 공간을 전환하고 뒤로가기로 이�
   await dialog
     .getByLabel('스페이스 이름', { exact: true })
     .fill('두 번째 프로젝트');
-  await fillDateTime(dialog, '프로젝트 시작 (한국 시간)', '2030-01-01T09:00');
-  await fillDateTime(dialog, '프로젝트 종료 (한국 시간)', '2030-12-31T18:00');
+  await fillDateTime(dialog, '프로젝트 시작', '2030-01-01T09:00');
+  await fillDateTime(dialog, '프로젝트 종료', '2030-12-31T18:00');
   await dialog.getByRole('button', { name: '만들기', exact: true }).click();
   await expect(page).toHaveURL(/spaces\/3$/);
   await expect(
@@ -326,7 +332,7 @@ test('관리자는 팀 선택으로 자료 조회에 진입하고 팀 작업 메
     sidebar.getByRole('button', { name: '관리자 대시보드', exact: true }),
   ).toBeVisible();
   await expect(
-    sidebar.getByRole('button', { name: '작업 보드', exact: true }),
+    sidebar.getByRole('button', { name: '작업', exact: true }),
   ).toHaveCount(0);
   await expect(
     sidebar.getByRole('button', { name: '승인 검토', exact: true }),
@@ -356,7 +362,7 @@ test('모바일 공간·팀 선택은 하나의 접힌 영역에 있고 작업 �
   await expect(page.getByLabel('팀 선택', { exact: true })).toBeHidden();
   await page
     .getByRole('navigation', { name: '모바일 팀 메뉴' })
-    .getByRole('button', { name: '작업 보드', exact: true })
+    .getByRole('button', { name: '작업', exact: true })
     .click();
   await expect(page.getByLabel('작업 상태', { exact: true })).toBeHidden();
   await expect(page.getByLabel('작업 정렬', { exact: true })).toBeHidden();
@@ -371,7 +377,7 @@ test('모바일 공간·팀 선택은 하나의 접힌 영역에 있고 작업 �
   ).toBeHidden();
 });
 
-test('데스크톱 홈은 개인 지표 아래에 작업·진행률을 배치하고 입력·읽기 화면 폭을 유지한다', async ({
+test('데스크톱 홈은 확인할 작업을 먼저 배치하고 입력·읽기 화면 폭을 유지한다', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1800, height: 1000 });
@@ -383,16 +389,15 @@ test('데스크톱 홈은 개인 지표 아래에 작업·진행률을 배치하
     .getByRole('region', { name: '본인 작업 현황' })
     .boundingBox();
   const progress = await page.locator('.progress-panel').boundingBox();
-  expect(action.y).toBeGreaterThanOrEqual(own.y + own.height);
-  expect(Math.abs(action.y - progress.y)).toBeLessThan(2);
-  expect(progress.x).toBeGreaterThan(action.x + action.width);
-  expect(own.width).toBeGreaterThan(action.width);
+  expect(own.y).toBeGreaterThanOrEqual(action.y + action.height);
+  expect(progress.y).toBeGreaterThanOrEqual(own.y + own.height);
+  expect(Math.abs(own.width - action.width)).toBeLessThan(2);
   const wide = await page.getByRole('main').boundingBox();
   await page.getByRole('button', { name: '중간 피드백', exact: true }).click();
   const reading = await page.getByRole('main').boundingBox();
   expect(reading.width).toBeLessThan(wide.width);
   expect(reading.width).toBeGreaterThan(900);
-  await page.getByRole('button', { name: '작업 보드', exact: true }).click();
+  await page.getByRole('button', { name: '작업', exact: true }).click();
   await page
     .getByRole('button', { name: '새 작업 만들기', exact: true })
     .click();
@@ -426,9 +431,13 @@ test('데스크톱 작업 상세를 스크롤해도 작업 진행 버튼은 검�
     sidebar.getByRole('button', { name: '완료 요청', exact: true }),
   ).toBeVisible();
   await page.evaluate(() => window.scrollTo(0, 700));
+  const navigation = await page.locator('.task-detail-navigation').boundingBox();
   await expect
     .poll(async () => (await sidebar.boundingBox()).y)
-    .toBeLessThanOrEqual(90);
+    .toBeLessThanOrEqual(navigation.y + navigation.height + 24);
+  expect((await sidebar.boundingBox()).y).toBeGreaterThanOrEqual(
+    navigation.y + navigation.height,
+  );
   await expect(
     sidebar.getByRole('button', { name: '완료 요청', exact: true }),
   ).toBeInViewport();
@@ -490,7 +499,7 @@ test('모바일 작업 입력은 첫 오류로 초점을 옮기고 배분·승�
   await dialog
     .getByLabel('작업 설명', { exact: true })
     .fill('대상과 일정을 확정하고 조사 계획을 공유합니다.');
-  await fillDateTime(dialog, '마감 (한국 시간)', '2030-12-01T18:00');
+  await fillDateTime(dialog, '마감', '2030-12-01T18:00');
   await dialog
     .getByRole('button', { name: '다음: 담당·승인', exact: true })
     .click();
@@ -546,14 +555,14 @@ test('스페이스 종료 시각 오류를 항목에서 수정하면 관리자 �
     .click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('스페이스 이름', { exact: true }).fill('새 프로젝트');
-  await fillDateTime(dialog, '프로젝트 시작 (한국 시간)', '2030-10-01T09:00');
-  await fillDateTime(dialog, '프로젝트 종료 (한국 시간)', '2030-09-01T18:00');
+  await fillDateTime(dialog, '프로젝트 시작', '2030-10-01T09:00');
+  await fillDateTime(dialog, '프로젝트 종료', '2030-09-01T18:00');
   await dialog.getByRole('button', { name: '만들기', exact: true }).click();
-  await expect(dialog.getByLabel('프로젝트 종료 (한국 시간) 날짜')).toBeFocused();
+  await expect(dialog.getByLabel('프로젝트 종료 날짜')).toBeFocused();
   await expect(
     dialog.getByText('프로젝트 종료 시각을 시작 시각보다 늦게 지정해 주세요.'),
   ).toBeVisible();
-  await fillDateTime(dialog, '프로젝트 종료 (한국 시간)', '2030-12-31T18:00');
+  await fillDateTime(dialog, '프로젝트 종료', '2030-12-31T18:00');
   await dialog.getByRole('button', { name: '만들기', exact: true }).click();
   await expect(page).toHaveURL(/spaces\/3$/);
   await expect(
@@ -669,7 +678,7 @@ test('팀 홈의 본인·승인 대기·마감 지연은 각 조건의 작업 �
   await page.getByRole('button', { name: /내 마감 지연/ }).click();
   await expect(page.getByLabel('마감 지난 작업만')).toBeChecked();
   await expect(
-    page.getByRole('list', { name: '정렬된 작업 목록' }).getByRole('listitem'),
+    page.getByRole('table', { name: '정렬된 작업 목록' }).locator('tbody tr'),
   ).toHaveCount(1);
   await expect(
     page.getByRole('button', { name: '설문 결과 분석', exact: true }),
@@ -684,7 +693,7 @@ test('작업 목록은 상태를 가로질러 정렬하고 상세 복귀·초기
   await openPreview(page, '/spaces/1/teams/1/tasks');
   await page.getByRole('button', { name: '목록', exact: true }).click();
   await page.getByLabel('작업 정렬').selectOption('newest');
-  const list = page.getByRole('list', { name: '정렬된 작업 목록' });
+  const list = page.getByRole('table', { name: '정렬된 작업 목록' });
   await expect(list.getByRole('button')).toHaveText([
     '조사 결과 요약',
     '최종 발표 자료',
@@ -706,7 +715,7 @@ test('작업 목록은 상태를 가로질러 정렬하고 상세 복귀·초기
   await page
     .getByRole('button', { name: '검색·필터 초기화', exact: true })
     .click();
-  await expect(list.getByRole('listitem')).toHaveCount(6);
+  await expect(list.locator('tbody tr')).toHaveCount(6);
   await page.reload();
   await expect(
     page.getByRole('button', { name: '목록', exact: true }),
@@ -841,4 +850,85 @@ test('두 창에서 수정한 산출물은 최신 내용을 비교하고 본문 
     page.getByRole('heading', { name: '내가 수정한 자료', exact: true }),
   ).toBeVisible();
   await other.close();
+});
+
+for (const width of [1440, 320]) {
+  test(`산출물 표 ${width}px: 제목에서 본문을 열고 닫으면 조회 범위와 초점을 유지한다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await openPreview(page, '/spaces/1/teams/1/deliverables?taskId=101');
+    const list = page.getByRole('region', { name: '산출물 목록', exact: true });
+    await expect(list.getByRole('columnheader', { name: '등록자', exact: true })).toBeVisible();
+    const title = list.getByRole('button', { name: '인터뷰 계획과 질문 목록', exact: true });
+    await title.focus();
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog', { name: '산출물 상세', exact: true });
+    await expect(dialog.getByRole('heading', { name: '본문', exact: true })).toBeVisible();
+    await expect(dialog.getByText('사용자 인터뷰 계획', { exact: true })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: '수정', exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(title).toBeFocused();
+    await expect(page.getByLabel('작업별 조회')).toHaveValue('101');
+    expect(new URL(page.url()).searchParams.get('taskId')).toBe('101');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
+    await page.reload();
+    await expect(page.getByLabel('작업별 조회')).toHaveValue('101');
+    await expect(list.getByRole('button', { name: '파일 다운로드', exact: true })).toBeVisible();
+    await list.getByRole('button', { name: '인터뷰 결과 기록 파일', exact: true }).click();
+    await expect(dialog.getByRole('heading', { name: '현재 파일', exact: true })).toBeVisible();
+    const downloaded = page.waitForEvent('download');
+    await dialog.getByRole('button', { name: '파일 다운로드', exact: true }).click();
+    expect((await downloaded).suggestedFilename()).toBe('인터뷰-기록.txt');
+  });
+}
+
+test('팀 홈 수행 지연에서 승인 대기는 제외하고 일반 마감 필터에서는 함께 확인한다', async ({ page }) => {
+  await openPreview(page, '/spaces/1/teams/1');
+  await page.evaluate(() => {
+    const key = 'fairplay:mock:v5:preview:1';
+    const state = JSON.parse(localStorage.getItem(key));
+    state.teams[1].tasks.find(task => task.id === 103).dueAt = new Date(Date.now() - 60000).toISOString();
+    localStorage.setItem(key, JSON.stringify(state));
+  });
+  await page.reload();
+  await expect(page.getByRole('button', { name: /내 마감 지연.*1건/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /내 승인 대기.*1건/ })).toBeVisible();
+  await page.getByRole('button', { name: /내 마감 지연/ }).click();
+  await expect(page.getByRole('button', { name: '서비스 흐름 설계', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '설문 결과 분석', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '수행 지연: 할 일·진행 중 해제', exact: true })).toBeVisible();
+  await page.reload();
+  expect(new URL(page.url()).searchParams.get('overdue')).toBe('work');
+  await expect(page.getByRole('button', { name: '서비스 흐름 설계', exact: true })).toHaveCount(0);
+  await page.getByLabel('마감 지난 작업만').uncheck();
+  await page.getByLabel('마감 지난 작업만').check();
+  await expect(page.getByRole('button', { name: '서비스 흐름 설계', exact: true })).toBeVisible();
+});
+
+test('평가 마감 시각이 지나면 열린 작성 화면도 조회 전용으로 바뀐다', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-10-16T09:00:00+09:00') });
+  await openPreview(page, peerPath);
+  await page.evaluate(() => {
+    const key = 'fairplay:mock:v5:preview:1';
+    const state = JSON.parse(localStorage.getItem(key));
+    state.rounds.find(round => round.status === 'OPEN').closesAt = new Date(Date.now() + 30000).toISOString();
+    localStorage.setItem(key, JSON.stringify(state));
+  });
+  await page.reload();
+  const score = page.getByLabel('이지원 작업 수행 5점', { exact: true });
+  await expect(score).toBeEnabled();
+  for (const member of ['이지원', '박서연']) {
+    await fillEvaluation(page, member);
+    await page.getByRole('button', { name: `${member} 평가 저장`, exact: true }).click();
+  }
+  await page.getByRole('button', { name: '최종 제출', exact: true }).click();
+  const confirmation = page.getByRole('dialog', { name: '동료 평가 최종 제출', exact: true });
+  await expect(confirmation.getByRole('button', { name: '제출 확정', exact: true })).toBeEnabled();
+  await page.clock.fastForward(60000);
+  await expect(confirmation.getByRole('button', { name: '제출 확정', exact: true })).toBeDisabled();
+  await confirmation.getByRole('button', { name: '취소', exact: true }).click();
+  await page.getByRole('button', { name: '이지원 저장됨', exact: true }).click();
+  await expect(score).toBeDisabled();
+  await expect(page.getByText('평가 시간이 마감되어 저장·제출할 수 없습니다. 저장한 응답을 확인하세요.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '최종 제출', exact: true })).toHaveCount(0);
 });

@@ -26,7 +26,7 @@ for (const [path, heading, role] of [
   ['/main', '내 스페이스', 'leader'],
   ['/spaces/1', '2026 서비스 디자인 프로젝트', 'leader'],
   ['/spaces/1/teams/1', '삼위일체', 'leader'],
-  ['/spaces/1/teams/1/tasks', '작업 보드', 'leader'],
+  ['/spaces/1/teams/1/tasks', '작업', 'leader'],
   ['/spaces/1/teams/1/tasks/101', '사용자 인터뷰 계획', 'leader'],
   ['/spaces/1/teams/1/deliverables', '산출물 관리', 'leader'],
   ['/spaces/1/teams/1/approvals', '승인 검토', 'reviewer'],
@@ -82,7 +82,7 @@ test('팀 홈과 관리자 현황은 가중치 숫자 대신 비율과 계산 �
     }),
   ).toContainText('80.00%');
   await page.evaluate(() => {
-    const key = 'fairplay:mock:v4:preview:1';
+    const key = 'fairplay:mock:v5:preview:1';
     const state = JSON.parse(localStorage.getItem(key));
     for (const team of Object.values(state.teams))
       for (const task of team.tasks) task.status = 'TODO';
@@ -101,6 +101,7 @@ test('대상별 평가를 저장하고 제출하면 새로고침 후에도 수�
     path: '/spaces/1/teams/1/peer-evaluations',
   });
   for (const member of ['이지원', '박서연']) {
+    await page.getByRole('group', { name: '평가할 팀원 선택', exact: true }).getByRole('button', { name: new RegExp(`^${member}`) }).click();
     for (const criterion of ['작업 수행', '책임감', '협업', '의사소통'])
       await page
         .getByLabel(`${member} ${criterion} 4점`, { exact: true })
@@ -154,6 +155,8 @@ test('관리자가 리포트를 공개하면 팀원은 본인 계산 근거를 �
     scenario: 'review',
     path: '/spaces/1/reports',
   });
+  await expect(page.getByRole('region', { name: '팀 최종 기여율', exact: true })).toBeVisible();
+  await page.getByText('평가 제출·생성 조건 확인', { exact: true }).click();
   await expect(
     page.getByRole('button', { name: '생성 완료', exact: true }),
   ).toBeDisabled();
@@ -174,7 +177,7 @@ test('관리자가 리포트를 공개하면 팀원은 본인 계산 근거를 �
   await expect(
     page.getByRole('heading', { name: '나의 계산 근거' }),
   ).toBeVisible();
-  await expect(page.getByText('이지원 · 나', { exact: true })).toBeVisible();
+  await expect(page.getByRole('rowheader').filter({ hasText: '이지원' })).toContainText('나');
   expect(calls).toEqual([]);
 });
 test('AI 검토는 담당자가 선택적으로 요청하고 지정 승인자는 조회만 한다', async ({
@@ -231,7 +234,7 @@ test('미리보기 업로드는 새 파일 형식을 지원하고 URL 새 등록
     buffer: Buffer.from('preview only'),
   });
   await dialog.getByRole('button', { name: '저장', exact: true }).click();
-  await expect(page.getByText('발표.pptx ·', { exact: false })).toBeVisible();
+  await expect(page.getByText('발표.pptx', { exact: true })).toBeVisible();
   expect(calls).toEqual([]);
 });
 test('평가 시작 전 회차 생성·일정 수정·개방 화면을 사용할 수 있다', async ({
