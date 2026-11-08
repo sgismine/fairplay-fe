@@ -57,6 +57,8 @@ test('수업·동아리의 여러 팀 운영과 팀 협업을 밝은 색감으�
   await expect(page.locator('.landing-workflow-grid p').last()).toContainText('숫자 하나로 단정하는 대신');
   await expect(page.locator('.landing-workflow-grid p').nth(1)).toContainText('AI 피드백');
   await expect(page.locator('.landing-bottom-cta h2')).toHaveText('여러 팀의 시작부터,함께한 과정의 마무리까지.');
+  await expect(page.locator('.landing-bottom-cta')).not.toContainText('관리자에게는 전체를 보는 시야를');
+  await expect(page.locator('.landing-cta-tagline')).toHaveCount(0);
   await expect(page.locator('.landing-bottom-cta')).toHaveCSS('background-color', 'rgb(2, 106, 82)');
   await expect(page.locator('.landing-bottom-cta')).toHaveCSS('color', 'rgb(255, 255, 255)');
   await expect(page.locator('.landing-bottom-cta .landing-button')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
@@ -327,6 +329,14 @@ for (const width of [320, 375, 768, 1280, 1440]) {
       await section.screenshot({ path: testInfo.outputPath(`landing-${name}.png`), animations: 'disabled' });
     }
     await page.locator('.landing-workflow').screenshot({ path: testInfo.outputPath('landing-benefits.png'), animations: 'disabled' });
+    for (const meta of await page.locator('.landing-feature-meta').all()) {
+      const number = await meta.locator('small').boundingBox();
+      const icon = await meta.locator('.landing-feature-icon').boundingBox();
+      expect(icon.x - number.x - number.width).toBeCloseTo(20, 1);
+      expect(Math.abs(icon.y + icon.height / 2 - number.y - number.height / 2)).toBeLessThan(1);
+    }
+    await expect(page.locator('.landing-use-cases')).toHaveCSS('margin-top', `${width <= 600 ? 80 : width <= 800 ? 96 : 128}px`);
+    await expect(page.locator('.landing-workflow-grid')).toHaveCSS('row-gap', `${width <= 600 ? 64 : width <= 800 ? 84 : 112}px`);
     const cta = page.locator('.landing-bottom-cta');
     expect(await cta.locator('h2').evaluate((element) => parseFloat(getComputedStyle(element).fontSize))).toBeLessThanOrEqual(20);
     await expect(cta.locator('p').first()).toHaveCSS('font-size', '11px');
@@ -346,12 +356,9 @@ for (const width of [320, 375, 768, 1280, 1440]) {
       expect(layout.heroWidth).toBeLessThanOrEqual(1200);
       expect(layout.headlineSize).toBeLessThanOrEqual(42);
       expect(layout.ctaHeight).toBeLessThan(220);
-      expect(layout.ctaGap).toBeGreaterThanOrEqual(150);
-      const tagline = page.locator('.landing-cta-tagline');
-      await expect(tagline).toHaveText('관리자에게는 전체를 보는 시야를, 팀원에게는 노력이 남는 기록을.');
-      expect(await tagline.evaluate((element) => element.getBoundingClientRect().height / parseFloat(getComputedStyle(element).lineHeight))).toBeCloseTo(1, 1);
+      expect(layout.ctaGap).toBe(224);
     }
-    expect(layout.ctaGap).toBeGreaterThanOrEqual(100);
+    expect(layout.ctaGap).toBe(width <= 600 ? 160 : width <= 800 ? 184 : 224);
     await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
     await page.screenshot({ path: testInfo.outputPath('landing-full-page.png'), fullPage: true, animations: 'disabled' });
   });

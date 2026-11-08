@@ -139,7 +139,6 @@ export default function LandingPage() {
         </section>
         <section className="landing-bottom-cta">
           <div>
-            <p className="landing-cta-tagline">관리자에게는 전체를 보는 시야를, 팀원에게는 노력이 남는 기록을.</p>
             <h2>여러 팀의 시작부터,<br />함께한 과정의 마무리까지.</h2>
             <p className="landing-cta-description">수업과 동아리, 다음 프로젝트를 Fairplay에서 시작하세요.</p>
           </div>
